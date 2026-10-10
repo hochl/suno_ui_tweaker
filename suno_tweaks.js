@@ -1,5 +1,5 @@
 /**
- * Suno Tweaks v95 — Ancestry right-half hover zone
+ * Suno Tweaks v96 — Square profile song tiles
  *
  * Loaded by the persistent local-file bookmarklet. The script keeps the accepted
  * layout, playlist, title-edit and title-expansion behaviour while adding a compact
@@ -26,7 +26,7 @@
  */
 
 (()=> {
-  const W=200, H=262, CH=326, IW=360, G=16, PBS=1.5, ID="suno-combined-clean", OBS="__sunoCombinedCleanObserver", C='input[aria-label="Playback progress"]', $=(s, r=document)=>[...r.querySelectorAll(s)], S=(e, p, v)=>e&&e.style.setProperty(p, v, "important"), A=(e, v, n="sc")=>e&&e.setAttribute("data-"+n, v), E=s=>String(s||"").replace(/[&<>"']/g, c=>({
+  const W=200, H=200, CH=268, IW=360, G=16, PBS=1.5, ID="suno-combined-clean", OBS="__sunoCombinedCleanObserver", C='input[aria-label="Playback progress"]', $=(s, r=document)=>[...r.querySelectorAll(s)], S=(e, p, v)=>e&&e.style.setProperty(p, v, "important"), A=(e, v, n="sc")=>e&&e.setAttribute("data-"+n, v), E=s=>String(s||"").replace(/[&<>"']/g, c=>({
     "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
   }
   [c])), D=s=> {
@@ -379,7 +379,7 @@
 [data-sc=grid]{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(${W}px,${W}px))!important;grid-auto-rows:${CH}px!important;gap:${G}px!important;justify-content:start!important;align-items:start!important;height:auto!important;max-height:none!important;overflow:visible!important;contain:none!important}
 [data-sc=cell],[data-sc=cell]>div,[data-sc=cell]>div>div,[data-sc=grp],[data-sc=grp]>div,[data-sc=row],[data-sc=in]{width:${W}px!important;max-width:${W}px!important;height:${CH}px!important;min-height:${CH}px!important;max-height:none!important;overflow:visible!important;contain:none!important;box-sizing:border-box!important}
 [data-sc=row]{position:relative!important;display:block!important;background:transparent!important;padding:0!important;border-radius:0!important}
-[data-sc=in]{display:flex!important;flex-direction:column!important;align-items:flex-start!important;gap:8px!important;flex:none!important;min-width:0!important}
+[data-sc=in]{display:flex!important;flex-direction:column!important;align-items:flex-start!important;gap:12px!important;flex:none!important;min-width:0!important}
 [data-sc=row] .clip-image-container{width:${W}px!important;height:${H}px!important;min-width:${W}px!important;max-width:${W}px!important;flex:0 0 ${H}px!important;border-radius:16px!important;overflow:hidden!important;position:relative!important;background:rgba(255,255,255,.04)!important}
 [data-sc=row] .clip-image-container img{display:block!important;width:100%!important;height:100%!important;max-width:none!important;object-fit:cover!important;object-position:center!important;opacity:1!important;visibility:visible!important}
 [data-sc=row] .clip-image-container button[aria-label="Play"],[data-sc=row] .clip-image-container button[aria-label^="Play "],[data-sc=row] .clip-image-container button[aria-label="Pause"],[data-sc=row] .clip-image-container button[aria-label^="Pause "],.clip-image-container button[aria-label="Play"],.clip-image-container button[aria-label^="Play "],.clip-image-container button[aria-label="Pause"],.clip-image-container button[aria-label^="Pause "],.clip-image-container button[aria-label="Playing"],.clip-image-container button[aria-label^="Playing "],.absolute.inset-0.z-20>button[aria-label="Play"],.absolute.inset-0.z-20>button[aria-label="Pause"],.absolute.inset-0.z-20>button[aria-label="Playing"],button[aria-label="Play"][class*="bg-background"],button[aria-label="Pause"][class*="bg-background"],button[aria-label="Playing"][class*="bg-background"],button[aria-label="Play"][class*="backdrop-blur"],button[aria-label="Pause"][class*="backdrop-blur"],button[aria-label="Playing"][class*="backdrop-blur"],[data-pinproxy=1] [data-pplay]{background:transparent!important;background-color:transparent!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border-color:transparent!important}
@@ -5431,4 +5431,4 @@ let raf=0, sched=()=>raf||(raf=requestAnimationFrame(()=> {
   })
 })();
 
-//# sourceURL=suno-tweaks-v95-ancestry-right-half-contextmenu.js
+//# sourceURL=suno-tweaks-v96-square-profile-tiles.js
