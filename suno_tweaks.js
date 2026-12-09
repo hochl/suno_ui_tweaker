@@ -1,5 +1,5 @@
 /**
- * Suno Tweaks v96 — Square profile song tiles
+ * Suno Tweaks v101 — Exact profile totals and About banner restored
  *
  * Loaded by the persistent local-file bookmarklet. The script keeps the accepted
  * layout, playlist, title-edit and title-expansion behaviour while adding a compact
@@ -497,9 +497,18 @@ li>[role="button"][aria-roledescription="sortable"] .clip-row .clip-image-contai
   }
   // Expand the profile and central content areas.
 function wide() {
-    $('[data-suno-profile-main="1"]').forEach(e=>e.removeAttribute("data-suno-profile-main"));
+    // Width detection is independent of the legacy profile/card layout detector.
+    // The new profile DOM still has #main-container and a centered width cap.
     let m=profileMain();
-    if(m)m.setAttribute("data-suno-profile-main", "1")
+    if(!m&&/^\/@[^/?#]+/.test(location.pathname)) {
+      const main=document.getElementById("main-container");
+      const wrapper=main?.querySelector(':scope > div > div.mx-auto[class*="max-w-"]');
+      if(wrapper)m=main;
+    }
+    $('[data-suno-profile-main="1"]').forEach(e=> {
+      if(e!==m)e.removeAttribute("data-suno-profile-main");
+    });
+    if(m&&m.getAttribute("data-suno-profile-main")!=="1")m.setAttribute("data-suno-profile-main", "1")
   }
   function markCard(row, g) {
     A(row, "row");
@@ -1068,7 +1077,8 @@ function wide() {
   function handle() {
     return document.querySelector('p[aria-label^="@"]')?.getAttribute("aria-label")?.replace(/^@/, "")||(location.pathname.match(/^\/@([^/?#]+)/)||[])[1]||""
   }
-  let exactHandle="", exactStats=null, exactFetch=null;
+  let exactHandle="", exactStats=null, exactFetch=null, exactNewAttempt=0;
+  const exactProfileKeys=["clips_count","followers_count","following_count","play_count","upvote_count"];
   function exactFmt(n) {
     return Number(n).toLocaleString()
   }
@@ -1119,8 +1129,136 @@ function wide() {
     }
     return null
   }
+  // The new hero renders the handle twice in a plain paragraph, without aria-label.
+  // Match the route handle and the two native statistic icons, never a song card.
+  function newProfileHeader() {
+    const main=document.getElementById('main-container');
+    const h=(location.pathname.match(/^\/@([^/?#]+)/)||[])[1];
+    if(!main||!h)return null;
+    const name='@'+h.toLowerCase();
+    const visible=el=>!!el.getClientRects().length&&el.getBoundingClientRect().width>0;
+    for(const p of $('p',main)) {
+      const txt=p.textContent.replace(/\s+/g,'').toLowerCase();
+      if(!visible(p)||(txt!==name&&txt!==name+name))continue;
+      for(let root=p.parentElement, depth=0;root&&root!==main&&depth<5;root=root.parentElement,depth++) {
+        for(const row of $('div.flex.items-center',root)) {
+          if(!visible(row)||row.closest('[data-suno-card-metadata-root],.clip-row')||row.querySelector('button,a'))continue;
+          const counters=[...row.children].filter(el=>el.localName==='span'&&el.children.length===0&&/^\d[\d,.]*\s*[KMB]?$/i.test(el.textContent.trim()));
+          const found={};
+          for(const el of counters) {
+            const svg=el.previousElementSibling;
+            const d=svg?.localName==='svg'?(svg.querySelector('path')?.getAttribute('d')||''):'';
+            if(d.startsWith('M6 18'))found.play_count=el;
+            if(d.startsWith('M18.881'))found.upvote_count=el;
+          }
+          if(found.play_count&&found.upvote_count)return {p,root,row,found};
+        }
+      }
+    }
+    return null;
+  }
   function profileHead() {
     return document.querySelector('p[aria-label^="@"]')?.parentElement||null
+  }
+  // Only accept statistics structurally associated with the requested profile.
+  // Do not infer exact counts from abbreviations or nearby song records.
+  function exactProfileFromObject(value,h) {
+    const seen=new WeakSet();
+    let best=null, score=0, budget=18000;
+    const matches=o=>!!o&&['handle','username','user_handle','userHandle','profile_handle','profileHandle'].some(k=>
+      typeof o[k]==='string'&&o[k].replace(/^@/,'').toLowerCase()===h.toLowerCase());
+    const visit=(o,depth=0)=> {
+      if(!o||typeof o!=='object'||seen.has(o)||depth>16||--budget<0)return;
+      seen.add(o);
+      if(matches(o)||matches(o.profile)||matches(o.user)) {
+        for(const candidate of [o.stats,o.profile?.stats,o.user?.stats,o]) {
+          if(!candidate||typeof candidate!=='object')continue;
+          const st={};
+          for(const k of exactProfileKeys) {
+            // The profile totals are Django aggregate fields, not per-song counts.
+            const aggregate=(k==='play_count'||k==='upvote_count')?candidate[k+'__sum']:undefined;
+            const n=aggregate??candidate[k];
+            if(typeof n==='number'&&Number.isSafeInteger(n)&&n>=0)st[k]=n;
+          }
+          const n=Object.keys(st).length;
+          if(st.followers_count!==undefined&&n>=2&&n>score) {best=st;score=n;}
+        }
+      }
+      for(const k of Object.keys(o)) {
+        if(['stateNode','alternate','return','child','sibling','_owner','ref'].includes(k))continue;
+        const desc=Object.getOwnPropertyDescriptor(o,k);
+        if(desc&&'value' in desc)visit(desc.value,depth+1);
+      }
+    };
+    try {visit(value);}catch(e){}
+    return best;
+  }
+  function newEmbeddedStats(h,hero) {
+    let best=null;
+    const consider=o=> {
+      const st=exactProfileFromObject(o,h);
+      if(st&&(!best||Object.keys(st).length>Object.keys(best).length))best=st;
+    };
+    // Inspect React props attached to the actual profile hero before page payloads.
+    for(let node=hero.p,depth=0;node&&depth<6;node=node.parentElement,depth++) {
+      for(const key of Object.keys(node)) {
+        if(key.startsWith('__reactProps$'))consider(node[key]);
+        if(key.startsWith('__reactFiber$')) {
+          let f=node[key];
+          for(let i=0;f&&i<12;i++,f=f.return) {
+            consider(f.memoizedProps);consider(f.memoizedState);
+            if(best&&Object.keys(best).length===5)return best;
+          }
+        }
+      }
+    }
+    // Next can drain the global Flight queue after hydration. The original
+    // inline script elements may still contain the serialized profile record.
+    const inspectFlight=flight=> {
+      for(const line of flight.split('\n')) {
+        if(!line.includes('followers_count'))continue;
+        const record=line.replace(/^[0-9a-f]+:(?:J)?/i,'');
+        try {consider(JSON.parse(record));}catch(e){}
+      }
+    };
+    if(Array.isArray(window.__next_f)) {
+      inspectFlight(window.__next_f.filter(x=>Array.isArray(x)&&x[0]===1&&typeof x[1]==='string').map(x=>x[1]).join(''));
+    }
+    if(!best||Object.keys(best).length<5) {
+      const chunks=[];
+      for(const script of $('script:not([src])')) {
+        const raw=script.textContent||'';
+        // Match the serialized JSON argument, not executable JS.
+        const m=raw.match(/^\s*(?:self|window)\.__next_f\.push\(\s*(\[[\s\S]*\])\s*\)\s*;?\s*$/);
+        if(!m)continue;
+        try {
+          const part=JSON.parse(m[1]);
+          if(Array.isArray(part)&&part[0]===1&&typeof part[1]==='string')chunks.push(part[1]);
+        }catch(e){}
+      }
+      if(chunks.length)inspectFlight(chunks.join(''));
+    }
+    for(const script of $('script[type="application/json"]')) {
+      if(!script.textContent.includes('followers_count'))continue;
+      try {consider(JSON.parse(script.textContent));}catch(e){}
+    }
+    return best;
+  }
+  function applyNewProfileStats(st,hero) {
+    if(!st||!hero)return;
+    for(const [k,el] of Object.entries(hero.found)) {
+      if(st[k]!==undefined)exactSet(el,st[k]);
+    }
+    const mapping={songs:'clips_count',song:'clips_count',followers:'followers_count',follower:'followers_count',following:'following_count'};
+    for(let root=hero.root,depth=0;root&&root.id!=='main-container'&&depth<7;root=root.parentElement,depth++) {
+      const labels=$('button .hxc-btn-label',root).filter(el=>el.children.length===0&&/^\d[\d,.]*\s*[KMB]?\s+(songs?|followers?|following)$/i.test(el.textContent.trim()));
+      if(new Set(labels.map(el=>el.textContent.trim().split(/\s+/).pop().toLowerCase())).size<2)continue;
+      for(const el of labels) {
+        const m=el.textContent.trim().match(/^(\d[\d,.]*\s*[KMB]?)(\s+(songs?|followers?|following))$/i);
+        if(m&&st[mapping[m[3].toLowerCase()]]!==undefined)exactSet(el,st[mapping[m[3].toLowerCase()]],m[2]);
+      }
+      break;
+    }
   }
   function labelRoot() {
     let h=document.querySelector('p[aria-label^="@"]'), re=/^\d[\d,.]*\s*[KkMm]?\s+(?:songs?|followers?|following)\s*$/i;
@@ -1137,8 +1275,9 @@ function wide() {
     if(!el||n===undefined)return;
     let v=exactFmt(n)+s;
     if(el.textContent!==v)el.textContent=v;
-    el.title=`Exact: ${exactFmt(n)}`;
-    el.dataset.sunoExact="1"
+    const title=`Exact: ${exactFmt(n)}`;
+    if(el.title!==title)el.title=title;
+    if(el.dataset.sunoExact!=="1")el.dataset.sunoExact="1"
   }
   function applyExactStats(st) {
     if(!st)return;
@@ -1177,25 +1316,42 @@ function exactNumbers() {
     if(h!==exactHandle) {
       exactHandle=h;
       exactStats=null;
-      exactFetch=null
+      exactFetch=null;
+      exactNewAttempt=0;
     }
+    // New profile path: retain native abbreviated values unless exact profile data
+    // is found. Keep the legacy renderer for the legacy hero only.
+    const hero=newProfileHeader();
+    if(hero) {
+      if(!exactStats||Object.keys(exactStats).length<5) {
+        const now=Date.now();
+        if(now-exactNewAttempt>=5000) {
+          exactNewAttempt=now;
+          const st=newEmbeddedStats(h,hero);
+          if(st)exactStats={...exactStats,...st};
+        }
+      }
+      applyNewProfileStats(exactStats,hero);
+      return;
+    }
+    if(!profileHead())return;
     if(exactStats) {
       applyExactStats(exactStats);
-      return
+      return;
     }
     let s=embeddedStats(h);
     if(s) {
       exactStats=s;
       applyExactStats(s);
-      return
+      return;
     }
     if(!exactFetch)exactFetch=pageStats(h).then(s=> {
-      if(s&&h===exactHandle) {
+      if(s&&h===exactHandle&&profileHead()) {
         exactStats=s;
-        applyExactStats(s)
+        applyExactStats(s);
       }
-      return s
-    })
+      return s;
+    });
   }
   function markPinnedColumn() {
     const rows=[...document.querySelectorAll('.clip-row.clip-pin')].filter(row=> {
@@ -1584,7 +1740,11 @@ function exactNumbers() {
   }
   // Move profile/about information into the banner area.
 function aboutInBanner() {
-    let handle=document.querySelector('p[aria-label^="@"]'), did="suno-profile-description-banner", gid="suno-profile-genres-banner", desc=document.getElementById(did), tags=document.getElementById(gid);
+    const main=document.getElementById('main-container');
+    // New hero has a plain handle paragraph (including a duplicated sr-only handle).
+    // The existing route- and SVG-aware detector already handles this layout.
+    const hero=newProfileHeader();
+    let handle=hero?.p||main?.querySelector('p[aria-label^="@"]'), did="suno-profile-description-banner", gid="suno-profile-genres-banner", desc=document.getElementById(did), tags=document.getElementById(gid);
     if(!handle) {
       desc?.remove();
       tags?.remove();
@@ -1593,14 +1753,14 @@ function aboutInBanner() {
     let info=handle.parentElement;
     if(!info||!info.querySelector('h1[aria-label]'))return;
     let card=null, source=null;
-    for(let c of $('div[class*="rounded-3xl"]')) {
+    for(let c of $('div[class*="rounded-3xl"]',main||document)) {
       if(c.querySelector('img[width="120"][height="120"]')&&(c.querySelector('div[class*="min-h-5"]>p')||c.querySelector('a[href^="/genre/"]'))) {
         card=c;
         break
       }
     }
     if(card)source=card.querySelector('div[class*="min-h-5"]>p');
-    if(!source)for(let p of $('div[class*="min-h-5"]>p,p')) {
+    if(!source)for(let p of $('div[class*="min-h-5"]>p,p',main||document)) {
       if(p.id===did||p===handle||badSongArea(p))continue;
       let t=p.textContent.trim(), c=p.closest('div[class*="rounded-3xl"]');
       if(t&&(p.parentElement?.className?.includes("min-h-5")||(c&&c.querySelector('img[width="120"][height="120"]')))) {
@@ -1614,8 +1774,8 @@ function aboutInBanner() {
         desc=document.createElement("p");
         desc.id=did;
         desc.setAttribute("data-suno-about-banner", "1");
-        info.appendChild(desc)
       }
+      if(desc.parentElement!==info)info.insertBefore(desc,tags?.parentElement===info?tags:null);
       let text=source.textContent.trim();
       if(desc.textContent!==text)desc.textContent=text;
       S(desc, "display", "block");
@@ -1630,13 +1790,17 @@ function aboutInBanner() {
       S(desc, "overflow-wrap", "anywhere")
     } else desc?.remove();
     let genres=card?$('a[href^="/genre/"]', card):[];
+    // The native About card may be in a hidden profile tab. Its genre chips
+    // still exist in the DOM; match the reported chip row if URL paths change.
+    if(card&&!genres.length)genres=$('div.mb-6.flex.flex-wrap > a',card).filter(a=>
+      a.classList.contains('border-border-primary')&&a.classList.contains('bg-background-glass-thick')&&a.textContent.trim());
     if(genres.length) {
       if(!tags) {
         tags=document.createElement("div");
         tags.id=gid;
         tags.setAttribute("data-suno-about-genres-banner", "1");
-        info.appendChild(tags)
       }
+      if(tags.parentElement!==info)info.appendChild(tags);
       let sig=genres.map(a=>(a.getAttribute("href")||"")+"|"+a.textContent.trim()).join("\n");
       if(tags.dataset.sig!==sig) {
         tags.replaceChildren(...genres.map(a=> {
@@ -2189,21 +2353,27 @@ function playlistLikes() {
   const WORKSPACE_BATCH_SIZE=35;
 
   const CREDIT_WIDGET_ID='suno-exact-credit-sidebar-entry';
-  const CREDIT_CACHE_KEY='__suno_exact_credit_balance_v64';
-  const CREDIT_REFRESH_MS=60000;
-  const CREDIT_API_URL=`${STUDIO_API_BASE}/api/billing/info/`;
+  const CREDIT_CACHE_KEY='__suno_observed_credit_balance_v99';
+  const CREDIT_CACHE_TTL=15*60*1000;
   const CREDIT_CONTROLLER_KEY='__sunoCredits';
 
   clearControllers(CREDIT_CONTROLLER_KEY,/^__sunoCreditsV\d+$/,controller=>controller?.stop?.());
 
   const creditState={
     value:null,
+    bonus:null,
     lastUpdated:0,
-    lastAttempt:0,
     lastError:'',
+    source:'waiting',
+    active:false,
+    originalJson:null,
+    wrappedJson:null,
+    observedResponses:0,
     request:null,
-    interval:0,
-    visibilityHandler:null
+    abort:null,
+    lastAttempt:0,
+    lastAttemptMethod:null,
+    lastAttemptError:''
   };
 
   function creditParseNumber(value) {
@@ -2215,39 +2385,13 @@ function playlistLikes() {
     return Number.isFinite(number)&&number>=0?Math.trunc(number):null;
   }
 
-  function creditExtractBalance(payload) {
-    if(!payload||typeof payload!=='object')return null;
-    const preferredKeys=[
-      'total_credits_left','totalCreditsLeft','credits_left','creditsLeft',
-      'remaining_credits','remainingCredits','credit_balance','creditBalance'
-    ];
-    const visited=new Set();
-    const inspect=(value,depth=0)=> {
-      if(!value||typeof value!=='object'||depth>5||visited.has(value))return null;
-      visited.add(value);
-      for(const key of preferredKeys) {
-        if(Object.prototype.hasOwnProperty.call(value,key)) {
-          const parsed=creditParseNumber(value[key]);
-          if(parsed!==null)return parsed;
-        }
-      }
-      for(const [key,child] of Object.entries(value)) {
-        if(!/(billing|credit|balance|subscription|plan|usage|account|data|info)/i.test(key))continue;
-        const parsed=inspect(child,depth+1);
-        if(parsed!==null)return parsed;
-      }
-      return null;
-    };
-    return inspect(payload);
-  }
-
   function creditFormattedValue(value=creditState.value) {
     return Number.isFinite(value)?Math.trunc(value).toLocaleString('en-US'):'';
   }
 
   function creditText(value=creditState.value) {
     const formatted=creditFormattedValue(value);
-    return formatted?`${formatted} Credits`:'';
+    return formatted?`${creditState.source==='cached'?'~':''}${formatted} Credits`:'';
   }
 
   function creditFindHomeLink() {
@@ -2291,7 +2435,13 @@ function playlistLikes() {
     label.dataset.sunoCreditValue='1';
     label.className='overflow-hidden whitespace-nowrap transition-opacity duration-200 group-data-[show-content=false]/sidebar:opacity-0';
 
-    content.appendChild(label);
+    content.style.setProperty('flex-direction','column','important');
+    content.style.setProperty('align-items','flex-start','important');
+    content.style.setProperty('gap','0','important');
+    const bonus=document.createElement('span');
+    bonus.dataset.sunoCreditBonus='1';
+    bonus.className='overflow-hidden whitespace-nowrap text-xs text-foreground-tertiary group-data-[show-content=false]/sidebar:opacity-0';
+    content.append(label,bonus);
     entry.append(overlay,content);
     return entry;
   }
@@ -2318,58 +2468,63 @@ function playlistLikes() {
 
     const valueNode=entry.querySelector('[data-suno-credit-value="1"]')||entry;
     if(valueNode.textContent!==text)valueNode.textContent=text;
-    entry.setAttribute('aria-label',text);
-    entry.title=text;
+    const bonusNode=entry.querySelector('[data-suno-credit-bonus="1"]');
+    const bonusText=Number.isFinite(creditState.bonus)?`${creditFormattedValue(creditState.bonus)} Bonus Credits`:'';
+    const sub=[bonusText,creditState.source==='cached'?'cached':''].filter(Boolean).join(' · ');
+    if(bonusNode&&bonusNode.textContent!==sub)bonusNode.textContent=sub;
+    const description=[text,sub].filter(Boolean).join(' — ');
+    entry.setAttribute('aria-label',description);
+    entry.title=description;
     return true;
-  }
-
-  function creditElementIsBalanceDisplay(element) {
-    let node=element;
-    for(let depth=0;node&&node!==document.body&&depth<6;depth++,node=node.parentElement) {
-      const marker=[
-        typeof node.className==='string'?node.className:'',node.id||'',
-        node.getAttribute?.('data-testid')||'',node.getAttribute?.('aria-label')||'',
-        node.getAttribute?.('href')||''
-      ].join(' ');
-      if(/(?:credit|billing|subscription|account)/i.test(marker))return true;
-    }
-    return false;
-  }
-
-  function creditReplaceAbbreviatedLabels() {
-    const text=creditText();
-    if(!text)return;
-    const abbreviated=/^\s*\d[\d,.]*\s*[KMB]?\s+credits?\s*$/i;
-    document.querySelectorAll('span,p,a,button').forEach(element=> {
-      if(element.closest(`#${CREDIT_WIDGET_ID}`))return;
-      if(element.children.length||!creditElementIsBalanceDisplay(element))return;
-      const current=element.textContent.trim();
-      if(!abbreviated.test(current))return;
-      if(current!==text)element.textContent=text;
-    });
   }
 
   function creditRender() {
     creditMountSidebar();
-    creditReplaceAbbreviatedLabels();
   }
 
-  function creditStore(value) {
+  function creditStore() {
     try {
-      sessionStorage.setItem(CREDIT_CACHE_KEY,JSON.stringify({value,updatedAt:Date.now()}));
-    } catch(error) {}
+      sessionStorage.setItem(CREDIT_CACHE_KEY,JSON.stringify({
+        value:creditState.value,bonus:creditState.bonus,updatedAt:creditState.lastUpdated
+      }));
+    }catch(error){}
   }
 
   function creditLoadStored() {
     try {
       const cached=JSON.parse(sessionStorage.getItem(CREDIT_CACHE_KEY)||'null');
       const value=creditParseNumber(cached?.value);
-      if(value===null)return;
+      const updatedAt=Number(cached?.updatedAt)||0;
+      if(value===null||updatedAt<=0||Date.now()-updatedAt>CREDIT_CACHE_TTL||updatedAt>Date.now())return;
       creditState.value=value;
-      creditState.lastUpdated=Number(cached.updatedAt)||0;
-    } catch(error) {}
+      creditState.bonus=creditParseNumber(cached.bonus);
+      creditState.lastUpdated=updatedAt;
+      creditState.source='cached';
+    }catch(error){}
   }
 
+  function creditAccept(payload,source='native') {
+    if(!creditState.active)return;
+    const value=creditParseNumber(payload?.total_credits_left);
+    if(value===null) {
+      creditState.lastError='Billing response contained no total_credits_left';
+      creditDebugState();
+      return;
+    }
+    creditState.value=value;
+    // User-confirmed meaning for this account; total already includes this value.
+    const bonus=creditParseNumber(payload?.credits);
+    creditState.bonus=bonus!==null&&bonus<=value?bonus:null;
+    creditState.lastUpdated=Date.now();
+    creditState.source=source;
+    creditState.lastError='';
+    if(source==='native')creditState.observedResponses++;
+    creditStore();
+    creditRender();
+    creditDebugState();
+  }
+
+  // Retained for the existing card metadata and workspace modules only.
   async function creditGetClerkToken() {
     for(let attempt=0;attempt<12;attempt++) {
       const session=window.Clerk?.session;
@@ -2381,75 +2536,144 @@ function playlistLikes() {
     return '';
   }
 
-  async function creditFetchBilling() {
-    const token=await creditGetClerkToken();
-    const headers={accept:'application/json'};
-    if(token)headers.authorization=`Bearer ${token}`;
-    let response=await fetch(CREDIT_API_URL,{
-      method:'GET',credentials:'include',cache:'no-store',headers
-    });
-    if(response.status===401&&!token) {
-      const retryToken=await creditGetClerkToken();
-      if(retryToken)response=await fetch(CREDIT_API_URL,{
-        method:'GET',credentials:'include',cache:'no-store',
-        headers:{accept:'application/json',authorization:`Bearer ${retryToken}`}
-      });
+  // Prefer a native, already registered billing query. Never read or replay
+  // authentication headers, tokens, cookies or arbitrary query functions.
+  function creditFindNativeQuery() {
+    const seenFibers=new Set(), seenClients=new Set();
+    const inspectClient=client=> {
+      if(!client||seenClients.has(client)||typeof client.getQueryCache!=='function'||typeof client.refetchQueries!=='function')return null;
+      seenClients.add(client);
+      try {
+        const queries=client.getQueryCache()?.getAll?.()||[];
+        for(const query of queries) {
+          if(!Array.isArray(query.queryKey))continue;
+          const data=query.state?.data;
+          const hasBalance=creditParseNumber(data?.total_credits_left)!==null&&creditParseNumber(data?.credits)!==null;
+          const key=JSON.stringify(query.queryKey).toLowerCase();
+          const knownKey=/\/a\/api\/billing\/info\/?["?]/.test(key)||/\/api\/billing\/info\/?["?]/.test(key)||/"billing(?:info|[-_]info)"/.test(key)||/"billing"\s*,\s*"info"/.test(key);
+          if((hasBalance||knownKey)&&typeof query.options?.queryFn==='function')return {client,query};
+        }
+      }catch(error){}
+      return null;
+    };
+    const main=document.getElementById('main-container');
+    const nodes=[creditFindHomeLink(),main,document.body,...(main?Array.from(main.querySelectorAll('div,button,a,p')).slice(0,100):[])];
+    for(const node of nodes) {
+      for(let el=node;el;el=el.parentElement) {
+        const key=Object.keys(el).find(k=>k.startsWith('__reactFiber$'));
+        if(!key)continue;
+        for(let fiber=el[key],depth=0;fiber&&depth<100&&!seenFibers.has(fiber);fiber=fiber.return,depth++) {
+          seenFibers.add(fiber);
+          const props=fiber.memoizedProps;
+          const candidates=[props?.client,props?.value];
+          let dep=fiber.dependencies?.firstContext;
+          for(let i=0;dep&&i<12;i++,dep=dep.next)candidates.push(dep.memoizedValue);
+          for(const candidate of candidates) {
+            const found=inspectClient(candidate);
+            if(found)return found;
+          }
+        }
+      }
     }
-    if(!response.ok)throw new Error(`Billing request failed: ${response.status}`);
-    return response.json();
+    return null;
   }
 
-  function creditRefresh(force=false) {
-    const now=Date.now();
+  function creditRefresh() {
+    if(!creditState.active)return Promise.resolve(creditState.value);
     if(creditState.request)return creditState.request;
-    if(!force&&now-creditState.lastAttempt<10000)return Promise.resolve(creditState.value);
-    creditState.lastAttempt=now;
-    creditState.request=creditFetchBilling().then(payload=> {
-      const value=creditExtractBalance(payload);
-      if(value===null)throw new Error('Billing response contained no exact credit balance');
-      creditState.value=value;
-      creditState.lastUpdated=Date.now();
-      creditState.lastError='';
-      creditStore(value);
-      creditRender();
-      return value;
+    creditState.lastAttempt=Date.now();
+    creditState.lastAttemptError='';
+    const before=creditState.observedResponses;
+    // Queue the work so the in-flight marker is set before any native hook runs.
+    creditState.request=Promise.resolve().then(async()=> {
+      if(!creditState.active)return creditState.value;
+      const native=creditFindNativeQuery();
+      if(native) {
+        creditState.lastAttemptMethod='native-query';
+        creditDebugState();
+        const previousUpdated=native.query.state?.dataUpdatedAt;
+        await native.client.refetchQueries({queryKey:native.query.queryKey,exact:true,type:'all'},{throwOnError:true,cancelRefetch:false});
+        if(!creditState.active)return creditState.value;
+        if(creditState.observedResponses===before) {
+          const state=native.query.state;
+          if(state?.dataUpdatedAt===previousUpdated)throw new Error('Native billing query did not refresh');
+          creditAccept(state?.data,'active');
+        }
+      } else {
+        // Same-origin request with normal session credentials. If the endpoint
+        // requires application-specific authentication, fail once and leave the
+        // passive hook in place. Never try to circumvent a 401.
+        creditState.lastAttemptMethod='direct';
+        const abort=new AbortController();
+        creditState.abort=abort;
+        creditDebugState();
+        const response=await fetch('/a/api/billing/info/',{
+          method:'GET',credentials:'same-origin',cache:'no-store',
+          headers:{accept:'application/json'},signal:abort.signal
+        });
+        if(!response.ok)throw new Error(`Billing request failed: ${response.status}`);
+        const payload=await creditState.originalJson.call(response);
+        if(creditState.active&&creditState.observedResponses===before)creditAccept(payload,'active');
+      }
+      return creditState.value;
     }).catch(error=> {
-      creditState.lastError=String(error?.message||error);
+      if(creditState.active) {
+        creditState.lastAttemptError=String(error?.message||error);
+        if(creditState.observedResponses===before)creditState.lastError=creditState.lastAttemptError;
+      }
       return creditState.value;
     }).finally(()=> {
       creditState.request=null;
-      creditDebugState();
+      creditState.abort=null;
+      if(creditState.active)creditDebugState();
     });
+    creditDebugState();
     return creditState.request;
   }
 
   function creditDebugState() {
     window[CREDIT_CONTROLLER_KEY]={
       value:creditState.value,
+      bonus:creditState.bonus,
       formatted:creditText(),
       lastUpdated:creditState.lastUpdated,
-      lastAttempt:creditState.lastAttempt,
       lastError:creditState.lastError,
+      source:creditState.source,
+      observedResponses:creditState.observedResponses,
       refreshing:Boolean(creditState.request),
-      refresh:()=>creditRefresh(true),
+      active:creditState.active,
+      lastAttempt:creditState.lastAttempt,
+      lastAttemptMethod:creditState.lastAttemptMethod,
+      lastAttemptError:creditState.lastAttemptError,
+      refresh:creditRefresh,
       stop:()=> {
-        if(creditState.interval)window.clearInterval(creditState.interval);
-        if(creditState.visibilityHandler)document.removeEventListener('visibilitychange',creditState.visibilityHandler);
-        creditState.interval=0;
+        creditState.active=false;
+        creditState.abort?.abort();
+        if(Response.prototype.json===creditState.wrappedJson)Response.prototype.json=creditState.originalJson;
+        creditDebugState();
       }
     };
   }
 
   function creditInitialize() {
     creditLoadStored();
-    creditRender();
-    creditRefresh(true);
-    creditState.interval=window.setInterval(()=>creditRefresh(true),CREDIT_REFRESH_MS);
-    creditState.visibilityHandler=()=> {
-      if(document.visibilityState==='visible'&&Date.now()-creditState.lastUpdated>30000)creditRefresh(true);
+    creditState.originalJson=Response.prototype.json;
+    creditState.active=true;
+    creditState.wrappedJson=function(...args) {
+      const promise=creditState.originalJson.apply(this,args);
+      try {
+        const u=new URL(this.url);
+        if(creditState.active&&this.ok&&u.origin===location.origin&&/^\/a\/api\/billing\/info\/?$/.test(u.pathname)) {
+          // Observe the already-consumed native JSON; never clone or re-fetch.
+          promise.then(payload=>creditAccept(payload)).catch(()=>{});
+        }
+      }catch(error){}
+      return promise;
     };
-    document.addEventListener('visibilitychange',creditState.visibilityHandler,{passive:true});
+    Response.prototype.json=creditState.wrappedJson;
+    creditRender();
     creditDebugState();
+    creditRefresh();
   }
 
   let lnSources=new Map();
@@ -5431,4 +5655,4 @@ let raf=0, sched=()=>raf||(raf=requestAnimationFrame(()=> {
   })
 })();
 
-//# sourceURL=suno-tweaks-v96-square-profile-tiles.js
+//# sourceURL=suno-tweaks-v101-profile-totals-about.js

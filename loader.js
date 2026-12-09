@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Suno Local UI Tweak Auto Loader
 // @namespace    suno-local-ui-tweaks
-// @version      39.0
+// @version      41.0
 // @description  Automatically executes the Suno UI tweak stored by the existing local-file loader after every Suno page load.
 // @match        https://suno.com/*
 // @match        https://www.suno.com/*
@@ -13,7 +13,7 @@
 (() => {
   "use strict";
 
-  const AUTO_GUARD = "__sunoLocalAutoLoaderV39";
+  const AUTO_GUARD = "__sunoLocalAutoLoaderV41";
   if (window[AUTO_GUARD]) return;
   window[AUTO_GUARD] = true;
 
@@ -23,23 +23,34 @@
   const META_KEY = "__suno_local_script_meta_v1";
   const BUTTON_ID = "suno-local-script-delete-button";
   const OBSERVER_KEY = "__sunoLocalLoaderUiObserver";
-  const EARN_CREDITS_SELECTOR = 'a[href="/listen-and-rank"]';
+  const NAV_GROUP = 'div.flex.flex-col.gap-px.px-3';
+  const SIDEBAR = '[class~="group/sidebar"],aside,nav,[data-sidebar]';
+  const normalizeLabel = value => String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const labelOf = el => normalizeLabel(el?.querySelector(".hxc-btn-label")?.textContent || el?.textContent);
 
-  function findEarnCreditsControl() {
-    // Old Suno sidebar.
-    const legacy = document.querySelector(EARN_CREDITS_SELECTOR);
-    if (legacy) return legacy;
+  function findSidebarAnchor() {
+    // Home is a confirmed, stable anchor in the December 2026 layout.
+    const homes = [...document.querySelectorAll('a[href="/discover"],a[href="/home"],a[href="/"]')]
+      .filter(el => labelOf(el) === "home");
+    const home = homes.find(el => el.parentElement?.matches(NAV_GROUP) && el.getClientRects().length) ||
+      homes.find(el => el.closest(SIDEBAR) && el.getClientRects().length) ||
+      homes.find(el => el.parentElement?.matches(NAV_GROUP)) ||
+      homes.find(el => el.closest(SIDEBAR)) || null;
+    const sidebar = home?.closest('[class~="group/sidebar"],[data-sidebar],aside') || home?.closest('nav');
+    const candidates = [...(sidebar || document).querySelectorAll('a,button')]
+      .filter(el => el.id !== BUTTON_ID && (sidebar || el.parentElement?.matches(NAV_GROUP) || el.closest(SIDEBAR)));
+    const pick = predicate => candidates.find(el => predicate(el) && el.getClientRects().length) || null;
 
-    // Current Suno sidebar (September 2026): Earn Credits is a button without href.
-    const byText = [...document.querySelectorAll("button")].find(button =>
-      button.textContent.replace(/\s+/g, " ").trim() === "Earn Credits"
-    );
-    if (byText) return byText;
+    // Suno now displays "Earn credits" rather than "Earn Credits".
+    const earn = pick(el => labelOf(el) === "earn credits" ||
+      normalizeLabel(el.getAttribute("aria-label")) === "earn credits" ||
+      el.getAttribute("href") === "/listen-and-rank");
+    if (earn) return earn;
 
-    // Layout fallback: in the current sidebar Earn Credits directly precedes Labs.
-    const labs = document.querySelector('a[href="/labs"]');
-    const previous = labs?.previousElementSibling;
-    return previous?.tagName === "BUTTON" ? previous : null;
+    // If Earn credits is absent, use another native navigation item rather than
+    // assuming that the previous sibling of Labs is a button.
+    return pick(el => el.getAttribute("href") === "/labs") ||
+      pick(el => el.getAttribute("href") === "/notifications") || home;
   }
 
   function stopUiObserver() {
@@ -63,7 +74,29 @@
     console.log("[Suno Local Loader] Stored script deleted.");
   }
 
-  function createDeleteButton(earnCreditsControl) {
+  function syncDeleteButtonStyle(button, anchor) {
+    // Navigation alignment is set on the nested content, not just the button.
+    if (button.className !== anchor.className) button.className = anchor.className;
+
+    const nativeContent = anchor.querySelector(".hxc-btn-content");
+    const content = button.querySelector(".hxc-btn-content");
+    if (!content) return;
+
+    const syncClass = (target, source, fallback) => {
+      if (!target) return;
+      const classes = source?.getAttribute("class") || fallback;
+      if (target.getAttribute("class") !== classes) target.setAttribute("class", classes);
+    };
+
+    syncClass(content, nativeContent, "hxc-btn-content justify-start");
+    syncClass(content.querySelector("svg"),
+      nativeContent?.querySelector("svg.hxc-btn-icon,svg"), "hxc-btn-icon");
+    syncClass(content.querySelector('[data-suno-local-loader-label]'),
+      nativeContent?.querySelector(".hxc-btn-label"),
+      "hxc-btn-label overflow-hidden whitespace-nowrap transition-opacity duration-200 group-data-[show-content=false]/sidebar:opacity-0");
+  }
+
+  function createDeleteButton(anchor) {
     // Remove a button created by an older loader version, including the former
     // fixed-position body control.
     document.getElementById(BUTTON_ID)?.remove();
@@ -75,14 +108,15 @@
     button.setAttribute("aria-label", button.title);
     button.setAttribute("data-inactive", "");
     button.dataset.sunoLocalLoaderControl = "delete";
+    button.dataset.sunoLocalLoaderVersion = "41";
 
-    // Reuse Suno's own Earn Credits classes so the control follows the sidebar
+    // Reuse Suno's own navigation classes so the control follows the sidebar
     // width, colors, hover effect and collapsed-state behavior automatically.
-    button.className = earnCreditsControl.className;
+    button.className = anchor.className;
 
     button.innerHTML = `
       <span aria-hidden="true" class="hxc-btn-overlay-slot hxc-btn-border"></span>
-      <span class="hxc-btn-content">
+      <span class="hxc-btn-content justify-start">
         <svg xmlns="http://www.w3.org/2000/svg"
              width="1em"
              height="1em"
@@ -92,7 +126,7 @@
              aria-hidden="true">
           <path d="M9 3h6l1 2h4v2h-1.1l-1 13H6.1l-1-13H4V5h4l1-2Zm-1.9 4 .85 11h8.1l.85-11H7.1ZM9 9h2v7H9V9Zm4 0h2v7h-2V9Z"></path>
         </svg>
-        <span class="overflow-hidden whitespace-nowrap transition-opacity duration-200 group-data-[show-content=false]/sidebar:opacity-0">
+        <span data-suno-local-loader-label class="hxc-btn-label overflow-hidden whitespace-nowrap transition-opacity duration-200 group-data-[show-content=false]/sidebar:opacity-0">
           Remove UI Tweak
         </span>
       </span>`;
@@ -113,26 +147,24 @@
       return false;
     }
 
-    const earnCreditsControl = findEarnCreditsControl();
-    const targetGroup = earnCreditsControl?.parentElement;
-    if (!earnCreditsControl || !targetGroup) return false;
+    const anchor = findSidebarAnchor();
+    const targetGroup = anchor?.parentElement;
+    if (!anchor || !targetGroup) return false;
 
     let button = document.getElementById(BUTTON_ID);
 
     // Recreate controls from older versions or controls that React moved into a
     // different parent. A fresh button also guarantees the current Suno classes.
-    if (!button || button.parentElement !== targetGroup) {
+    if (!button || button.parentElement !== targetGroup || button.dataset.sunoLocalLoaderVersion !== "41") {
       button?.remove();
-      button = createDeleteButton(earnCreditsControl);
-      targetGroup.insertBefore(button, earnCreditsControl);
-    } else if (button.nextElementSibling !== earnCreditsControl) {
-      targetGroup.insertBefore(button, earnCreditsControl);
+      button = createDeleteButton(anchor);
+      targetGroup.insertBefore(button, anchor);
+    } else if (button.nextElementSibling !== anchor) {
+      targetGroup.insertBefore(button, anchor);
     }
 
-    // Keep the style synchronized if Suno changes the navigation button classes.
-    if (button.className !== earnCreditsControl.className) {
-      button.className = earnCreditsControl.className;
-    }
+    // Match the native button, content alignment, icon size and label classes.
+    syncDeleteButtonStyle(button, anchor);
 
     return true;
   }
@@ -146,7 +178,7 @@
       pending = true;
       requestAnimationFrame(() => {
         pending = false;
-        mountDeleteButton();
+        if (window[OBSERVER_KEY] === observer) mountDeleteButton();
       });
     };
 
@@ -155,7 +187,8 @@
     const observer = new MutationObserver(scheduleMount);
     observer.observe(document.documentElement, {
       childList: true,
-      subtree: true
+      subtree: true,
+      characterData: true
     });
 
     window[OBSERVER_KEY] = observer;
