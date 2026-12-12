@@ -1,5 +1,5 @@
 /**
- * Suno Tweaks v104 — Restore profile clip-row grids
+ * Suno Tweaks v111 — Comment draft emoji toolbar and stable send control
  *
  * Loaded by the persistent local-file bookmarklet. The script keeps the accepted
  * layout, playlist, title-edit and title-expansion behaviour while adding a compact
@@ -372,7 +372,34 @@
   [ID, "suno-tweaks-compact", "suno-carousel-proxy-unified"].forEach(id=>document.getElementById(id)?.remove());
   let st=document.head.appendChild(document.createElement("style"));
   st.id=ID;
-  st.textContent=`[data-suno-profile-main="1"]{max-width:none!important;width:100%!important}
+  st.textContent=`/* Song detail only: remove the content cap, keep Suno's native responsive columns. */
+[data-suno-song-detail-width="1"]{width:100%!important;max-width:none!important;min-width:0!important;box-sizing:border-box!important}
+[data-suno-song-meta-outer="1"]{margin-inline-start:0!important;padding-inline-start:0!important;overflow:visible!important}
+[data-suno-song-meta-row="1"]{flex-direction:column!important;flex-wrap:nowrap!important;margin-inline-start:0!important;align-items:center!important;gap:8px!important}
+[data-suno-song-meta-row="1"]>div{padding-inline-start:0!important;min-width:0!important;max-width:100%!important}
+[data-suno-song-date-divider="1"]{display:none!important}
+[data-suno-song-style-line="1"]{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px 8px;max-width:100%;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
+[data-suno-song-style-line="1"]>span{min-width:0;max-width:100%;overflow-wrap:anywhere}
+[data-suno-song-style-copy="1"]{font:inherit;font-size:.8em;cursor:pointer;text-decoration:underline;background:none;border:0;padding:2px 4px;color:inherit;flex:none}
+[data-suno-song-style-native="1"],[data-suno-song-lyrics-native="1"],[data-suno-song-lyrics-toggle="1"]{display:none!important}
+[data-suno-song-lyrics-full="1"]{white-space:pre-wrap!important;overflow-wrap:anywhere!important;height:auto!important;max-height:none!important;overflow:visible!important;display:block!important;-webkit-line-clamp:unset!important;line-clamp:none!important}
+/* Content-sized lyrics; comments fill the remaining width. Native mobile stacking stays intact. */
+@container song-page (min-width:48rem){
+  [data-suno-song-columns="1"]>[data-suno-song-lyrics-column="1"]{flex:0 1 auto!important;width:max-content!important;min-width:33.333333%!important;max-width:min(65%,calc(100% - 24rem))!important;box-sizing:border-box!important}
+  [data-suno-song-columns="1"]>[data-suno-song-comments-column="1"]{flex:1 1 0%!important;width:auto!important;min-width:0!important;max-width:none!important}
+}
+/* Only the verified top-level comment composer; never reply editors. */
+[data-suno-comment-composer="1"]>div.scrollbar-hide{display:none!important}
+[data-suno-comment-emoji-bar="1"]{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:-8px;min-width:0}
+[data-suno-comment-emoji-bar="1"]>button{display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;height:36px;padding:0;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:21px;cursor:pointer}
+[data-suno-comment-emoji-bar="1"]>button:hover,[data-suno-comment-send="1"]:hover{background:rgba(127,127,127,.22)}
+[data-suno-comment-emoji-bar="1"]>button:focus-visible,[data-suno-comment-send="1"]:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+[data-suno-comment-send="1"]{display:none;align-items:center;justify-content:center;flex:none;width:40px;height:40px;border:0;border-radius:50%;background:rgba(127,127,127,.14);color:inherit;cursor:pointer}
+[data-suno-comment-composer="1"][data-suno-comment-proxy="1"]>div.grid.shrink-0{display:none!important}
+[data-suno-comment-composer="1"][data-suno-comment-proxy="1"]>[data-suno-comment-send="1"]{display:flex}
+[data-suno-comment-send="1"]:disabled{opacity:.35;cursor:default}
+@container song-page (min-width:48rem){[data-suno-song-meta-row="1"]{align-items:flex-start!important}[data-suno-song-style-line="1"]{justify-content:flex-start;text-align:left}}
+[data-suno-profile-main="1"]{max-width:none!important;width:100%!important}
 [data-suno-profile-main="1"]>div[class*="overflow-y-auto"]>div[class*="mx-auto"][class*="max-w-"],[data-suno-profile-main="1"]>div>div[class*="mx-auto"][class*="max-w-"]{max-width:none!important;width:100%!important}
 /* Native profile cards: retain React-owned markup and playback controls. */
 [data-suno-profile-main="1"] [data-suno-native-grid="1"]{display:grid!important;grid-template-columns:repeat(auto-fill,${W}px)!important;grid-template-rows:none!important;grid-auto-flow:row!important;grid-auto-rows:auto!important;gap:${G}px!important;justify-content:start!important;align-items:start!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important}
@@ -5758,6 +5785,445 @@ function createTitleEdit() {
   }
 
   // Main idempotent refresh pass. Safe to call after every relevant DOM mutation.
+  // Song detail page: restore the time of creation, using only existing page
+  // metadata. Never infer a creation time from a date-only value.
+  const songPageDateState={id:'',root:null,attempt:0,stamp:0,title:'',source:'',status:'idle'};
+  function songPageExactTimestamp(value) {
+    if(typeof value==='string'&&!/^\d+(?:\.\d+)?$/.test(value.trim())&&
+       !/\d{1,2}:\d{2}/.test(value))return 0;
+    if(typeof value!=='string'&&typeof value!=='number')return 0;
+    const n=lnTimestamp(value);
+    return Number.isFinite(n)&&n>=Date.UTC(2020,0,1)&&n<=Date.now()+86400000?n:0;
+  }
+  // Only inspect ordinary data records. In particular, cross-origin WindowProxy
+  // objects can throw even on a seemingly harmless property read.
+  function songPageDataDescriptors(o) {
+    if(!o||typeof o!=='object')return null;
+    try {
+      const proto=Object.getPrototypeOf(o);
+      if(proto!==null&&proto!==Object.prototype&&!Array.isArray(o))return null;
+      return Object.getOwnPropertyDescriptors(o);
+    } catch(e) { return null; }
+  }
+  function songPageDataValue(ds,key) {
+    const d=ds&&Object.prototype.hasOwnProperty.call(ds,key)&&ds[key];
+    return d&&'value' in d?d.value:undefined;
+  }
+  function songPageFindDateData(root,id,seeds,wantContent=false) {
+    const seen=new WeakSet(), fibers=new WeakSet();
+    let budget=18000, found=null;
+    const get=songPageDataValue;
+    function walk(o,depth=0) {
+      if(found||!o||typeof o!=='object'||depth>14||budget--<=0||seen.has(o))return;
+      seen.add(o);
+      const descriptors=songPageDataDescriptors(o);
+      if(!descriptors)return;
+      const ids=['id','clip_id','clipId','uuid','song_id','songId'];
+      if(ids.some(k=>typeof get(descriptors,k)==='string'&&lnNorm(get(descriptors,k))===id)) {
+        const m=songPageDataDescriptors(get(descriptors,'metadata'));
+        const cm=songPageDataDescriptors(get(descriptors,'clip_metadata'));
+        if(wantContent) {
+          const title=[get(descriptors,'title'),get(descriptors,'name')].find(v=>typeof v==='string'&&v.trim())||'';
+          const stringField=(sources,keys)=>sources.flatMap(ds=>keys.map(k=>get(ds,k))).find(v=>typeof v==='string'&&v.trim())||'';
+          const style=stringField([m,cm,descriptors],['tags','style_tags','styleTags','styles','style']);
+          const lyrics=stringField([m,cm,descriptors],['lyrics','lyrics_text','lyricsText','prompt']);
+          // Comments can contain the current songId as well. Require a clip title
+          // and actual song content, not merely a matching reference and date.
+          if(title&&(style||lyrics)){found={title,style,lyrics};return;}
+        }
+        const keys=['created_at','createdAt','created_ts','created_time','createdTime'];
+        const timestamp=[descriptors,m,cm].flatMap(ds=>keys.map(k=>get(ds,k))).map(songPageExactTimestamp).find(Boolean);
+        if(timestamp&&!wantContent) {
+          const title=[get(descriptors,'title'),get(descriptors,'name'),get(m,'title')].find(v=>typeof v==='string')||'';
+          found={stamp:timestamp,title,source:'react'};return;
+        }
+      }
+      const skip=/^(?:stateNode|alternate|return|child|sibling|_owner|_store|ref|dependencies|updateQueue)$/;
+      for(const [key,d] of Object.entries(descriptors)) {
+        if(found||budget<=0)break;
+        if(!skip.test(key)&&'value' in d)walk(d.value,depth+1);
+      }
+    }
+    for(const node of new Set([...(seeds||[]),root,...root.children])) {
+      if(found||budget<=0)break;
+      if(!node)continue;
+      try {
+        for(const key of Object.getOwnPropertyNames(node)) {
+          if(key.startsWith('__reactProps$'))walk(node[key]);
+          if(key.startsWith('__reactFiber$')) {
+            for(let f=node[key],i=0;f&&i<35&&budget>0&&!found;f=f.return,i++) {
+              if(fibers.has(f))break;
+              fibers.add(f); walk(f.memoizedProps); walk(f.pendingProps);
+            }
+          }
+        }
+      } catch(e) { /* inaccessible or detached seed; continue with other seeds */ }
+    }
+    return found;
+  }
+  function songPageDateRefresh() {
+    const state=songPageDateState;
+    const id=lnNorm(location.pathname.match(/^\/song\/([0-9a-f-]{36})\/?$/i)?.[1]);
+    const root=id&&(document.getElementById('main-container')||document.querySelector('main'));
+    const old=$('[data-suno-song-created-time="1"]');
+    if(!root||state.id!==id||state.root!==root) {
+      old.forEach(e=>e.remove());
+      Object.assign(state,{id:id||'',root:root||null,attempt:0,stamp:0,title:'',source:'',status:'idle'});
+    }
+    if(!root)return;
+    const excluded='[data-playbar],.clip-row,[data-sc="row"],[data-suno-card-metadata-root],[data-carousel-proxy="1"],[role="dialog"],nav,[class*="comment" i],[data-testid*="comment" i]';
+    const visible=e=>e&&e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&!e.closest(excluded);
+    const headings=$('h1',root).filter(visible);
+    if(headings.length!==1){state.status='no unique heading';return;}
+    const heading=headings[0];
+    const pattern=/^(?:Created(?:\s+on)?\s*:?\s*)?((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4})$/i;
+    const dates=$('time,p,span,div',root).filter(e=>visible(e)&&!e.closest('[data-suno-song-created-time]')&&
+      [...e.childNodes].some(n=>n.nodeType===3&&pattern.test(n.nodeValue.trim())));
+    if(!dates.length){state.status='no date-only label';return;}
+    if(!state.stamp&&Date.now()-state.attempt>1500) {
+      state.attempt=Date.now();
+      const info=songPageFindDateData(root,id,[heading,heading.parentElement,...dates.slice(0,8)]);
+      if(info)Object.assign(state,info);
+    }
+    // Native datetime is only trusted for a date element within the song header.
+    const near=(e)=>{let n=heading;for(let i=0;n&&n!==root&&i<7;n=n.parentElement,i++)if(n.contains(e))return i;return 99;};
+    const ranked=dates.map(e=>({e,rank:near(e)})).filter(x=>x.rank<99).sort((a,b)=>a.rank-b.rank);
+    if(!ranked.length||ranked[1]?.rank===ranked[0].rank){state.status='ambiguous date label';return;}
+    const label=ranked[0].e;
+    if(!state.stamp) {
+      const time=label.matches('time[datetime]')?label:label.closest('time[datetime]');
+      const stamp=songPageExactTimestamp(time?.getAttribute('datetime'));
+      if(stamp)Object.assign(state,{stamp,source:'native datetime'});
+    }
+    if(!state.stamp){state.status='exact timestamp unavailable';return;}
+    const norm=s=>String(s||'').replace(/\s+/g,' ').trim();
+    if(state.title&&norm(heading.getAttribute('aria-label')||heading.textContent)!==norm(state.title)) {
+      state.status='waiting for matching song heading';return;
+    }
+    const d=new Date(state.stamp);
+    const date=d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
+    const nativeText=[...label.childNodes].find(n=>n.nodeType===3&&pattern.test(n.nodeValue.trim()));
+    if(!nativeText||norm(nativeText.nodeValue.trim().match(pattern)?.[1]).toLowerCase()!==date.toLowerCase()) {
+      state.status='native date and local date differ';return;
+    }
+    const value=' at '+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',hour12:true});
+    for(const e of old)if(e.parentElement!==label||e.dataset.songId!==id)e.remove();
+    let span=label.querySelector(':scope > [data-suno-song-created-time="1"]');
+    if(!span){span=document.createElement('span');span.dataset.sunoSongCreatedTime='1';span.dataset.songId=id;nativeText.after(span);}
+    if(span.textContent!==value)span.textContent=value;
+    state.status='applied';
+  }
+  window.__sunoSongPageDate={status:()=>({id:songPageDateState.id,source:songPageDateState.source,status:songPageDateState.status,createdAt:songPageDateState.stamp?new Date(songPageDateState.stamp).toISOString():null})};
+
+
+  // Song detail restoration. React continues to own the native sections;
+  // inserted siblings are idempotent and all hidden originals remain mounted.
+  const songPageLayoutState={id:'',header:null,content:null,attempt:0,style:'idle',lyrics:'idle',wide:false};
+  const songPageLayoutMarkers=['detail-width','meta-outer','meta-row','date-divider','style-native','lyrics-native','lyrics-toggle','columns','lyrics-column','comments-column'];
+  const songPageLayoutOwned='[data-suno-song-style-line="1"],[data-suno-song-lyrics-full="1"]';
+  const songPageLayoutNorm=s=>String(s||'').replace(/\s+/g,' ').trim();
+  function songPageLayoutCleanup(keep=new Set()) {
+    for(const el of $(songPageLayoutOwned))if(!keep.has(el))el.remove();
+    for(const suffix of songPageLayoutMarkers) {
+      const a='data-suno-song-'+suffix;
+      for(const el of $('['+a+'="1"]'))if(!keep.has(el))el.removeAttribute(a);
+    }
+  }
+  function songPageLayoutRefresh() {
+    const state=songPageLayoutState, keep=new Set();
+    const norm=songPageLayoutNorm;
+    const id=lnNorm(location.pathname.match(/^\/song\/([0-9a-f-]{36})\/?$/i)?.[1]);
+    const root=id&&document.getElementById('main-container');
+    const heading=root?$('header h1',root).find(e=>e.getClientRects().length&&e.closest('header')?.querySelector('[data-testid="song-page-action-bar"]')):null;
+    const header=heading?.closest('header');
+    const wrapper=header?.parentElement;
+    if(!header||!wrapper||!wrapper.parentElement?.classList.contains('@container/song-page')) {
+      songPageLayoutCleanup();Object.assign(state,{id:id||'',header:null,content:null,attempt:0,style:'no song header',lyrics:'no song header',wide:false});return;
+    }
+    if(state.id!==id||state.header!==header) {
+      songPageLayoutCleanup();Object.assign(state,{id,header,content:null,attempt:0,style:'idle',lyrics:'idle',wide:false});
+    }
+    const mark=(el,suffix)=>{if(!el)return;const a='data-suno-song-'+suffix;if(el.getAttribute(a)!=='1')el.setAttribute(a,'1');keep.add(el);};
+    // Exact common wrapper in the diagnostic, not main-container or a global max-width rule.
+    state.wide=wrapper.classList.contains('max-w-[70.5rem]');
+    if(state.wide)mark(wrapper,'detail-width');
+    const sectionByTitle=name=>$('section',wrapper).find(s=>!header.contains(s)&&$('h2,h3,h4',s).some(h=>h.closest('section')===s&&norm(h.textContent).toLowerCase()===name));
+    const styles=sectionByTitle('styles'), lyrics=sectionByTitle('lyrics');
+    const title=norm(heading.getAttribute('aria-label')||heading.textContent);
+    if(state.content&&norm(state.content.title)!==title)state.content=null;
+    if(!state.content&&Date.now()-state.attempt>=1500) {
+      state.attempt=Date.now();
+      const c=songPageFindDateData(root,id,[heading,heading.parentElement,header,styles,lyrics],true);
+      if(c&&norm(c.title)===title)state.content=c;
+    }
+    const data=state.content;
+    state.style='unavailable';state.lyrics='unavailable';
+    if(data?.style&&styles) {
+      const nativeBody=[...styles.children].find(e=>e.classList.contains('text-foreground-secondary'));
+      const preview=norm(nativeBody?.textContent).replace(/(?:\s*(?:\.{3}|…)\s*|\s+)(?:show\s+|read\s+)?more\s*$/i,'').trim();
+      const match=preview&&norm(data.style).toLowerCase().startsWith(preview.toLowerCase());
+      const meta=$('div',header).find(e=>e.classList.contains('@3xl/song-page:-ms-5')&&e.querySelector('a[href^="/@"]'));
+      const author=meta&&[...meta.children].find(e=>e.querySelector('a[href^="/@"]'));
+      const date=meta&&[...meta.children].find(e=>e!==author&&e.classList.contains('@3xl/song-page:ps-5')&&/\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}\b/i.test(e.textContent));
+      if(match&&author&&date) {
+        let line=meta.querySelector(':scope > [data-suno-song-style-line="1"]');
+        if(!line){line=document.createElement('div');line.dataset.sunoSongStyleLine='1';line.className='type-medium text-foreground-secondary';line.appendChild(document.createElement('span'));author.after(line);}
+        const text=line.firstElementChild;if(text.textContent!==data.style)text.textContent=data.style;
+        const originalCopy=styles.querySelector('button[aria-label="Copy styles to clipboard"]');
+        let copy=line.querySelector('[data-suno-song-style-copy="1"]');
+        if(originalCopy&&!copy){copy=document.createElement('button');copy.type='button';copy.dataset.sunoSongStyleCopy='1';copy.textContent='Copy';copy.setAttribute('aria-label','Copy styles to clipboard');line.append(copy);}
+        if(copy){if(originalCopy)copy.onclick=()=>originalCopy.click();else copy.remove();}
+        keep.add(line);mark(meta,'meta-row');mark(meta.parentElement,'meta-outer');mark(styles,'style-native');
+        const dot=[...date.children].find(e=>e.classList.contains('absolute')&&norm(e.textContent)==='·');mark(dot,'date-divider');
+        state.style='applied';
+      } else state.style=match?'header structure not matched':'native style prefix differs';
+    }
+    if(data?.lyrics&&lyrics) {
+      const p=[...lyrics.children].find(e=>e.localName==='p'&&e.dataset.sunoSongLyricsFull!=='1');
+      if(p) {
+        const native=norm(p.textContent).replace(/(?:\s*(?:\.{3}|…)\s*|\s+)(?:show\s+|read\s+|see\s+|view\s+)?(?:more|less)\s*$/i,'').trim();
+        const full=norm(data.lyrics);
+        // Verify the visible native preview belongs to this exact prompt. If a
+        // different rendering or instrumental prompt is present, leave it alone.
+        if(native.length>=20&&full.startsWith(native)) {
+          let body=lyrics.querySelector(':scope > [data-suno-song-lyrics-full="1"]');
+          if(!body){body=document.createElement('p');body.dataset.sunoSongLyricsFull='1';p.after(body);}
+          const classes=p.className+' suno-song-lyrics-full';
+          if(body.className!==classes)body.className=classes;
+          if(body.textContent!==data.lyrics)body.textContent=data.lyrics;
+          keep.add(body);mark(p,'lyrics-native');
+          for(const b of $('button,[role="button"]',lyrics))if(/^(?:(?:show|read|see|view)\s+)?(?:more|less)(?:\s*\.{3}|\s*…)?$/i.test(norm(b.textContent)))mark(b,'lyrics-toggle');
+          state.lyrics='applied';
+        }else state.lyrics='native lyrics prefix differs';
+      } else state.lyrics='native lyrics paragraph unavailable';
+    }
+    // Only the two direct columns from the song page, never recommendation grids.
+    // Do not resize when the complete lyrics or comment column cannot be verified.
+    if(state.lyrics==='applied'&&lyrics) {
+      const left=lyrics.parentElement, row=left?.parentElement;
+      if(row?.parentElement===wrapper&&row.classList.contains('@3xl/song-page:flex-row')&&
+         left.classList.contains('basis-0')&&row.children.length===2) {
+        const right=[...row.children].find(e=>e!==left&&e.classList.contains('basis-0')&&
+          e.classList.contains('scroll-mt-6')&&e.querySelector(':scope > section > header'));
+        if(right&&right.querySelector(':scope > section > header').textContent.trim().startsWith('Comments')) {
+          mark(row,'columns');mark(left,'lyrics-column');mark(right,'comments-column');
+        }
+      }
+    }
+    songPageLayoutCleanup(keep);
+  }
+  window.__sunoSongPageLayout={status:()=>({id:songPageLayoutState.id,wide:songPageLayoutState.wide,style:songPageLayoutState.style,lyrics:songPageLayoutState.lyrics,styleLength:songPageLayoutState.content?.style?.length||0,lyricsLength:songPageLayoutState.content?.lyrics?.length||0})};
+
+  // Expand existing comment threads using their native controls, never Reply
+  // composers, likes, or unrelated More buttons. Keep one attempt per label and
+  // comment row so mutations or a manual collapse cannot trigger click loops.
+  const songRepliesState={id:'',section:null,seen:new WeakMap(),timer:0,expanded:0,textExpanded:0,unmatched:0};
+  function songRepliesSection() {
+    const id=lnNorm(location.pathname.match(/^\/song\/([0-9a-f-]{36})\/?$/i)?.[1]);
+    const root=id&&document.getElementById('main-container');
+    // React's textContent concatenates the count with the title (Comments2Sort by).
+    // Digits are word characters, so a word boundary after Comments rejects it.
+    const isComments=s=>!!s&&s.classList.contains('scroll-mt-6')&&
+      s.parentElement?.classList.contains('scroll-mt-6')&&
+      !!s.closest('[class~="@container/song-page"]')&&
+      /^Comments(?=\s|[0-9]|$)/i.test(s.querySelector(':scope > header')?.textContent.trim()||'');
+    const marked=root&&root.querySelector('[data-suno-song-comments-column="1"] > section');
+    // Prefer the already verified column, but do not require lyrics or layout markers.
+    const section=isComments(marked)?marked:root&&$('section',root).find(isComments);
+    return {id:id||'',section:section||null};
+  }
+  function songRepliesClickable(e) {
+    if(e.matches('button,[role="button"],a[href="#"]'))return true;
+    try {
+      const key=Object.getOwnPropertyNames(e).find(k=>k.startsWith('__reactProps$'));
+      return typeof e.onclick==='function'||!!key&&typeof e[key]?.onClick==='function';
+    } catch {return false;}
+  }
+  function songRepliesCandidate(section,state) {
+    const norm=songPageLayoutNorm;
+    const count=/^(?:(?:view|show|see|load)\s+)?[1-9][\d,]*\s+(?:more\s+)?repl(?:y|ies)(?:\s*\(\+\))?$/i;
+    const shown=e=>e.getClientRects().length&&getComputedStyle(e).visibility==='visible'&&
+      !e.closest('[hidden],[aria-hidden="true"],[inert]')&&!e.matches(':disabled,[aria-disabled="true"],[aria-expanded="true"],[aria-busy="true"]');
+    let unmatched=0;
+    // The diagnostic shows a direct sibling of the comment-body div, inside li.
+    for(const body of $('li [class*="--comment-line-clamp"]',section)) {
+      const row=body.closest('li'), group=body.parentElement;
+      if(!row||!group||!section.contains(row))continue;
+      const seen=state.seen.get(row)||new Set();
+      for(const wrapper of group.children) {
+        if(wrapper===body)continue;
+        const label=norm(wrapper.textContent);
+        const type=count.test(label)?'reply':/^show more$/i.test(label)?'text':null;
+        if(!type||!shown(wrapper)||seen.has(type+':'+label.toLowerCase()))continue;
+        const control=[wrapper,...$('*',wrapper)].find(e=>norm(e.textContent)===label&&songRepliesClickable(e)&&shown(e));
+        if(!control){unmatched++;continue;}
+        state.unmatched=unmatched;
+        return {row,seen,control,type,key:type+':'+label.toLowerCase()};
+      }
+    }
+    state.unmatched=unmatched;
+    return null;
+  }
+  function songRepliesRefresh() {
+    const s=songRepliesState,{id,section}=songRepliesSection();
+    if(s.id!==id||s.section!==section) {
+      clearTimeout(s.timer);
+      Object.assign(s,{id,section,seen:new WeakMap(),timer:0,expanded:0,textExpanded:0,unmatched:0});
+    }
+    if(!section||s.timer)return;
+    // Pace native clicks; reevaluate the current DOM before each click.
+    const c=songRepliesCandidate(section,s);
+    if(!c)return;
+    s.timer=setTimeout(()=>{
+      s.timer=0;
+      const current=songRepliesSection();
+      if(current.id!==id||current.section!==section||!section.isConnected)return;
+      const next=songRepliesCandidate(section,s);
+      if(!next)return;
+      next.seen.add(next.key);s.seen.set(next.row,next.seen);
+      if(next.type==='reply')s.expanded++;else s.textExpanded++;
+      next.control.click();
+      songRepliesRefresh();
+    },450);
+  }
+  window.__sunoSongReplies={status:()=>({id:songRepliesState.id,sectionFound:!!songRepliesState.section,
+    replyClicks:songRepliesState.expanded,textClicks:songRepliesState.textExpanded,
+    unmatched:songRepliesState.unmatched,pending:!!songRepliesState.timer})};
+
+
+  // Quick reactions and draft emojis are not interchangeable. Use the actual
+  // editable control and browser input events, not native quick-reaction clicks.
+  const songComposerState={id:'',composer:null,editor:null,bar:null,proxy:null,knownSend:false,insertions:0,last:'idle',generation:0,cleanup:[]};
+  const songComposerEmojis=['🔥','😍','😱','🙌','👍','😎','🥵'];
+  function songComposerFind() {
+    const {id,section}=songRepliesSection();
+    const header=section?.querySelector(':scope > header');
+    if(!header)return {id};
+    for(const composer of header.children) {
+      const input=composer.querySelector(':scope > div[class*="--comment-input-bg"]');
+      const grid=composer.querySelector(':scope > div.grid.shrink-0');
+      if(!input||!grid)continue;
+      const editors=$('textarea,input:not([type]),input[type="text"],[contenteditable="true"],[contenteditable="plaintext-only"]',input).filter(e=>
+        !e.disabled&&!e.readOnly&&!e.closest('[inert],[hidden]')&&e.getClientRects().length);
+      if(editors.length===1)return {id,composer,editor:editors[0],grid};
+    }
+    return {id};
+  }
+  function songComposerDraft(e) {return typeof e.value==='string'?e.value:e.textContent||'';}
+  function songComposerInsert(e,emoji) {
+    if(!e.isConnected||e.disabled||e.readOnly)return false;
+    const text=typeof e.value==='string';
+    const start=text?e.selectionStart:null,end=text?e.selectionEnd:null;
+    e.focus({preventScroll:true});
+    if(text&&start!==null&&end!==null)e.setSelectionRange(start,end);
+    if(!text) {
+      const sel=window.getSelection();
+      if(!sel||!sel.rangeCount||!e.contains(sel.anchorNode)||!e.contains(sel.focusNode)) {
+        const range=document.createRange();range.selectNodeContents(e);range.collapse(false);
+        sel?.removeAllRanges();sel?.addRange(range);
+      }
+    }
+    // Chromium's insertText preserves selection, undo and the trusted native
+    // input event path. Never send or click a reaction as a side effect.
+    const before=songComposerDraft(e);
+    try {if(document.execCommand('insertText',false,emoji)||songComposerDraft(e)!==before)return true;}catch{}
+    if(!text||start===null||end===null)return false;
+    const proto=e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+    const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;
+    if(!setter)return false;
+    setter.call(e,before.slice(0,start)+emoji+before.slice(end));
+    e.setSelectionRange(start+emoji.length,start+emoji.length);
+    e.dispatchEvent(new InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:emoji}));
+    return true;
+  }
+  function songComposerSendControls(grid) {
+    // Fail closed on unlabeled icon buttons. Never mistake an emoji picker,
+    // a quick reaction, or a reply action for Send.
+    return $('button,[role="button"]',grid).filter(b=>{
+      const labels=[b.getAttribute('aria-label'),b.getAttribute('title'),b.textContent].map(songPageLayoutNorm);
+      return labels.some(t=>/^(?:send|post|submit)(?:\s+(?:a\s+|new\s+|your\s+)?comment)?$/i.test(t));
+    });
+  }
+  function songComposerVisible(b) {
+    if(!b.getClientRects().length||b.closest('[hidden],[inert],[aria-hidden="true"]'))return false;
+    for(let n=b;n&&n!==songComposerState.composer;n=n.parentElement) {
+      const cs=getComputedStyle(n);
+      if(cs.display==='none'||cs.visibility!=='visible'||Number(cs.opacity)===0||cs.pointerEvents==='none')return false;
+    }
+    return true;
+  }
+  function songComposerUpdateSend() {
+    const s=songComposerState;
+    if(!s.composer?.isConnected||!s.editor?.isConnected)return;
+    const grid=s.composer.querySelector(':scope > div.grid.shrink-0');
+    if(!grid)return;
+    // Temporarily reveal the native grid for visibility measurement. Attribute
+    // changes are not observed by our childList-only global observer.
+    s.composer.removeAttribute('data-suno-comment-proxy');
+    const buttons=songComposerSendControls(grid),visible=buttons.filter(songComposerVisible);
+    if(buttons.length)s.knownSend=true;
+    if(s.knownSend&&!visible.length)s.composer.dataset.sunoCommentProxy='1';
+    s.proxy.disabled=!songComposerDraft(s.editor).trim();
+  }
+  function songComposerSubmit() {
+    const s=songComposerState,{id,composer,editor}=s, draft=songComposerDraft(editor);
+    if(!s.knownSend||!draft.trim()||!editor.isConnected)return;
+    const generation=++s.generation;
+    editor.focus({preventScroll:true});
+    let attempts=0;
+    function tryNative() {
+      if(s.generation!==generation||location.pathname.toLowerCase().replace(/\/$/,'')!=='/song/'+id||s.editor!==editor||!composer.isConnected||songComposerDraft(editor)!==draft)return;
+      songComposerUpdateSend();
+      const grid=composer.querySelector(':scope > div.grid.shrink-0');
+      const candidates=grid?songComposerSendControls(grid).filter(b=>songComposerVisible(b)&&!b.matches(':disabled,[aria-disabled="true"],[aria-busy="true"]')):[];
+      if(candidates.length===1){s.last='native send';candidates[0].click();return;}
+      if(++attempts<8)requestAnimationFrame(tryNative);else s.last='native send unavailable';
+    }
+    requestAnimationFrame(tryNative);
+  }
+  function songComposerReset() {
+    const s=songComposerState;
+    for(const cleanup of s.cleanup)cleanup();
+    s.bar?.remove();s.proxy?.remove();
+    s.composer?.removeAttribute('data-suno-comment-composer');s.composer?.removeAttribute('data-suno-comment-proxy');
+    Object.assign(s,{id:'',composer:null,editor:null,bar:null,proxy:null,knownSend:false,insertions:0,last:'idle',cleanup:[],generation:s.generation+1});
+  }
+  function songComposerRefresh() {
+    const s=songComposerState,{id,composer,editor}=songComposerFind();
+    if(s.id!==id||s.composer!==composer||s.editor!==editor||!s.bar?.isConnected||!s.proxy?.isConnected) {
+      songComposerReset();s.id=id||'';
+      if(!composer||!editor)return;
+      Object.assign(s,{composer,editor,last:'ready'});
+      const bar=document.createElement('div');bar.dataset.sunoCommentEmojiBar='1';bar.setAttribute('role','group');bar.setAttribute('aria-label','Insert emoji into comment');
+      for(const emoji of songComposerEmojis) {
+        const button=document.createElement('button');button.type='button';button.textContent=emoji;button.title='Insert '+emoji;button.setAttribute('aria-label','Insert '+emoji);
+        // Keep the text cursor and prevent Suno's focus-driven mode switch.
+        button.addEventListener('pointerdown',ev=>{if(ev.button===0)ev.preventDefault();});
+        button.addEventListener('click',()=>{
+          if(s.editor!==editor||songComposerFind().editor!==editor)return;
+          if(songComposerInsert(editor,emoji)){s.insertions++;s.last='emoji inserted';}else s.last='editor insertion unavailable';
+          songComposerUpdateSend();
+        });
+        bar.append(button);
+      }
+      const proxy=document.createElement('button');proxy.type='button';proxy.dataset.sunoCommentSend='1';proxy.setAttribute('aria-label','Send comment');proxy.title='Send comment';
+      proxy.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
+      proxy.addEventListener('pointerdown',ev=>{if(ev.button===0)ev.preventDefault();});proxy.addEventListener('click',songComposerSubmit);
+      s.bar=bar;s.proxy=proxy;composer.after(bar);composer.append(proxy);composer.dataset.sunoCommentComposer='1';
+      const update=()=>requestAnimationFrame(()=>{if(s.editor===editor)songComposerUpdateSend();});
+      for(const type of ['input','focusin','focusout']){composer.addEventListener(type,update);s.cleanup.push(()=>composer.removeEventListener(type,update));}
+      // Some animations only change attributes, not the DOM structure.
+      const grid=composer.querySelector(':scope > div.grid.shrink-0');
+      const observer=new MutationObserver(update);if(grid)observer.observe(grid,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','disabled','aria-disabled','aria-hidden','aria-label','title','hidden','inert']});
+      s.cleanup.push(()=>observer.disconnect());
+    }
+    songComposerUpdateSend();
+  }
+  window.__sunoSongCommentComposer={status:()=>{
+    const s=songComposerState,grid=s.composer?.querySelector(':scope > div.grid.shrink-0');
+    return {id:s.id,composerFound:!!s.composer,editor:s.editor?.tagName||null,editable:s.editor?.getAttribute('contenteditable')||null,emojiButtons:s.bar?.children.length||0,insertions:s.insertions,last:s.last,knownSend:s.knownSend,proxyVisible:s.composer?.dataset.sunoCommentProxy==='1',nativeControls:grid?$('button,[role="button"]',grid).map(b=>({aria:b.getAttribute('aria-label'),title:b.getAttribute('title'),text:songPageLayoutNorm(b.textContent).slice(0,40),testid:b.getAttribute('data-testid'),disabled:b.matches(':disabled,[aria-disabled="true"]'),classes:String(b.className).slice(0,500)})):[]};
+  }};
+
 function run() {
     wide();
 
@@ -5786,7 +6252,11 @@ function run() {
     editableSeekRefresh();
     exactNumbers();
     creditRender();
-    aboutInBanner()
+    aboutInBanner();
+    songPageDateRefresh();
+    songPageLayoutRefresh();
+    songRepliesRefresh();
+    songComposerRefresh();
   }
   // ---------------------------------------------------------------------------
 // Mutation scheduling and initialization
@@ -5812,4 +6282,4 @@ let raf=0, sched=()=>raf||(raf=requestAnimationFrame(()=> {
   })
 })();
 
-//# sourceURL=suno-tweaks-v104-profile-clip-row-grids.js
+//# sourceURL=suno-tweaks-v111-comment-draft-emojis.js
