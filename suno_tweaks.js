@@ -1,5 +1,5 @@
 /**
- * Suno Tweaks v101 — Exact profile totals and About banner restored
+ * Suno Tweaks v104 — Restore profile clip-row grids
  *
  * Loaded by the persistent local-file bookmarklet. The script keeps the accepted
  * layout, playlist, title-edit and title-expansion behaviour while adding a compact
@@ -374,11 +374,20 @@
   st.id=ID;
   st.textContent=`[data-suno-profile-main="1"]{max-width:none!important;width:100%!important}
 [data-suno-profile-main="1"]>div[class*="overflow-y-auto"]>div[class*="mx-auto"][class*="max-w-"],[data-suno-profile-main="1"]>div>div[class*="mx-auto"][class*="max-w-"]{max-width:none!important;width:100%!important}
+/* Native profile cards: retain React-owned markup and playback controls. */
+[data-suno-profile-main="1"] [data-suno-native-grid="1"]{display:grid!important;grid-template-columns:repeat(auto-fill,${W}px)!important;grid-template-rows:none!important;grid-auto-flow:row!important;grid-auto-rows:auto!important;gap:${G}px!important;justify-content:start!important;align-items:start!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important}
+[data-suno-profile-main="1"] [data-suno-native-cell="1"],[data-suno-profile-main="1"] [data-suno-native-tile="1"]{width:${W}px!important;max-width:${W}px!important;min-width:0!important;height:auto!important;max-height:none!important;min-height:0!important;box-sizing:border-box!important;flex:none!important}
+[data-suno-profile-main="1"] [data-suno-native-tile="1"]{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:12px!important}
+[data-suno-profile-main="1"] [data-suno-native-art="1"]{width:${W}px!important;height:${H}px!important;min-width:0!important;max-width:${W}px!important;min-height:0!important;max-height:${H}px!important;aspect-ratio:1/1!important;flex:none!important;box-sizing:border-box!important}
+[data-suno-profile-main="1"] [data-suno-native-art="1"] img[data-suno-native-image="1"]{width:100%!important;height:100%!important;max-width:none!important;object-fit:cover!important;object-position:center!important}
 [data-sc=out],[data-sc=sec]{display:block!important;position:relative!important;height:auto!important;max-height:none!important;overflow:visible!important;contain:none!important;transform:none!important}
 [data-sc=sec]{padding-bottom:32px!important;margin-bottom:34px!important}
 [data-sc=grid]{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(${W}px,${W}px))!important;grid-auto-rows:${CH}px!important;gap:${G}px!important;justify-content:start!important;align-items:start!important;height:auto!important;max-height:none!important;overflow:visible!important;contain:none!important}
 [data-sc=cell],[data-sc=cell]>div,[data-sc=cell]>div>div,[data-sc=grp],[data-sc=grp]>div,[data-sc=row],[data-sc=in]{width:${W}px!important;max-width:${W}px!important;height:${CH}px!important;min-height:${CH}px!important;max-height:none!important;overflow:visible!important;contain:none!important;box-sizing:border-box!important}
 [data-sc=row]{position:relative!important;display:block!important;background:transparent!important;padding:0!important;border-radius:0!important}
+[data-suno-profile-main="1"] [data-suno-profile-row-grid="1"]{grid-template-rows:none!important;grid-auto-flow:row!important}
+[data-suno-profile-main="1"] [data-suno-profile-row-grid="1"] [data-sc=row]{margin:0!important;min-width:0!important}
+[data-suno-profile-main="1"] [data-suno-profile-row-grid="1"] [data-sc=in]{margin:0!important;padding:0!important}
 [data-sc=in]{display:flex!important;flex-direction:column!important;align-items:flex-start!important;gap:12px!important;flex:none!important;min-width:0!important}
 [data-sc=row] .clip-image-container{width:${W}px!important;height:${H}px!important;min-width:${W}px!important;max-width:${W}px!important;flex:0 0 ${H}px!important;border-radius:16px!important;overflow:hidden!important;position:relative!important;background:rgba(255,255,255,.04)!important}
 [data-sc=row] .clip-image-container img{display:block!important;width:100%!important;height:100%!important;max-width:none!important;object-fit:cover!important;object-position:center!important;opacity:1!important;visibility:visible!important}
@@ -544,14 +553,58 @@ function wide() {
       }))
     })
   }
+  // The new profile overview still renders classic clip rows, but without the
+  // legacy hero marker and possibly without the old "View all Songs" control.
+  // Match the observed section/grid/cell structure, not generated Emotion names.
+  // This fallback is for sizing only: do not activate legacy pin insertion or
+  // apply fit() to a shared parent containing other profile sections.
+  function profileSongRowGrids() {
+    const root=document.getElementById('main-container');
+    if(!root||root.dataset.sunoProfileMain!=='1'||!/^\/@[^/?#]+\/?$/.test(location.pathname))return [];
+    const visible=e=>{
+      const r=e.getBoundingClientRect();
+      return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden';
+    };
+    const result=[];
+    for(const g of $('.pb-4 > .grid',root)) {
+      if(badSongArea(g)||!visible(g)||!getComputedStyle(g).display.includes('grid'))continue;
+      const rows=[];
+      let valid=true;
+      for(const cell of [...g.children]) {
+        if(!visible(cell))continue;
+        const candidates=cell.matches('.clip-row[role="group"]')?[cell]:$('.clip-row[role="group"]',cell);
+        if(candidates.length!==1){valid=false;break;}
+        const row=candidates[0], inner=row.firstElementChild;
+        const art=inner?.querySelector(':scope > .clip-image-container');
+        const title=art?.nextElementSibling?.querySelector('a[href^="/song/"]');
+        if(!visible(row)||!art?.querySelector('img')||!title||!songId(row)){valid=false;break;}
+        rows.push(row);
+      }
+      if(valid&&rows.length)result.push({g,rows});
+    }
+    return result;
+  }
   function layoutCards() {
-    sections().forEach(({
-      sec, g
-    })=> {
+    const legacy=sections();
+    legacy.forEach(({sec,g})=> {
       A(g, "grid");
       $('.clip-row[role="group"],div[role="group"][data-clip-status]', g).forEach(r=>markCard(r, g));
       fit(sec, g)
-    })
+    });
+    for(const {g,rows} of profileSongRowGrids()) {
+      if(legacy.some(section=>section.g===g))continue;
+      A(g,"grid");
+      g.dataset.sunoProfileRowGrid="1";
+      for(const row of rows) {
+        markCard(row,g);
+        // The native row is offset by negative horizontal margins. Keep the
+        // transformed cover aligned with its grid cell, not the old list row.
+        const inner=row.firstElementChild;
+        const art=inner?.querySelector(':scope > .clip-image-container');
+        const controls=art?.nextElementSibling?.nextElementSibling;
+        if(controls?.querySelector('button,[role="button"],[data-context-menu-trigger]')&&!controls.querySelector('a[href^="/song/"]'))A(controls,"menu");
+      }
+    }
   }
   function progRow(i, root) {
     let e=i.parentElement;
@@ -1492,7 +1545,35 @@ function exactNumbers() {
     return cell.querySelector('a[href^="/song/"]')?.getAttribute("href")?.match(/\/song\/([0-9a-f-]{36})/)?.[1]||""
   }
   function hideCarousel() {
-    let root=profileMain(), wrap=root?.querySelector('div[class*="group/carousel"]'), box=wrap?.closest(".pb-4")||wrap;
+    // The current profile hero no longer has the legacy handle aria-label.
+    // wide() marks the verified profile main before this function is called.
+    let root=profileMain();
+    if(!root&&/^\/@[^/?#]+\/?$/.test(location.pathname)) {
+      const main=document.getElementById('main-container');
+      if(main&&(main.dataset.sunoProfileMain==='1'||newProfileHeader()))root=main;
+    }
+    if(!root)return null;
+    let wrap=root.querySelector('div[class*="group/carousel"]');
+    // If Suno also renamed the carousel class, use its specific featured-song
+    // controls instead. Never hide a general song grid or the whole profile.
+    const controls='[aria-label="Next featured song"],[aria-label="Previous featured song"],[aria-label^="Show featured song "]';
+    const sectionControls='[aria-label="View all Songs"],[aria-label="Back to profile"],h1';
+    if(!wrap) {
+      for(const control of $(controls,root)) {
+        for(let node=control.parentElement,depth=0;node&&node!==root&&depth<10;node=node.parentElement,depth++) {
+          if(node.querySelector(sectionControls))break;
+          if(node.querySelector('a[href^="/song/"]')&&node.querySelector(controls)) {
+            wrap=node;
+            break;
+          }
+        }
+        if(wrap)break;
+      }
+    }
+    if(!wrap||wrap===root||wrap.querySelector(sectionControls))return null;
+    let box=wrap.closest('.pb-4');
+    if(!box||box===root||!root.contains(box)||box.querySelector(sectionControls)||
+       $('a[href^="/song/"]',box).some(a=>!wrap.contains(a)))box=wrap;
     if(!box)return null;
     box.dataset.carouselProxy="1";
     S(box, "display", "block");
@@ -2223,8 +2304,84 @@ function playlistLikes() {
     line.style.setProperty('--suno-card-metadata-width',`${width}px`);
   }
 
+  // The new profile feed uses native vertical cards, not the legacy .clip-row
+  // section. Reuse the metadata scanner's single-song card boundaries and find
+  // the nearest grid/flex-row whose visible children are all such cards.
+  // No nodes are moved, cloned or replaced, and no new requests are made.
+  function layoutNativeProfileTiles(rows) {
+    const main=document.getElementById('main-container');
+    const root=main&&/^\/@[^/?#]+/.test(location.pathname)&&main.dataset.sunoProfileMain==='1'?main:null;
+    const marks=['grid','cell','tile','art','image'];
+    const keep=new Map(marks.map(k=>[k,new Set()]));
+    const visible=e=>{
+      const r=e?.getBoundingClientRect();
+      return !!r&&r.width>0&&r.height>0;
+    };
+    const topChild=(node,boundary)=>{
+      while(node&&node.parentElement!==boundary)node=node.parentElement;
+      return node||null;
+    };
+    if(root) {
+      const tiles=new Map();
+      for(const row of new Set(rows)) {
+        if(!root.contains(row)||row.dataset.sunoCardMetadataRoot!=='1'||
+           row.closest('[data-sc="row"],.clip-row,[data-pinproxy],[data-playbar="true"],[data-carousel-proxy="1"],div[class*="group/carousel"]')||!visible(row))continue;
+        const host=cardMetadataTextHost(row);
+        const img=$('img',row).find(im=>!host?.contains(im)&&visible(im));
+        const art=img&&topChild(img,row);
+        // A separate top-level artwork child and text child identify a native
+        // vertical song tile, rather than a compact song list item.
+        if(!host||!art||art===host||art.contains(host)||art===img||!visible(art))continue;
+        const rect=img.getBoundingClientRect();
+        if(rect.width<24||rect.height<24||rect.width/rect.height<0.7||rect.width/rect.height>1.5)continue;
+        const id=plSongId(row);
+        if(!id)continue;
+        tiles.set(row,{art,img,id});
+      }
+      const groups=new Map();
+      for(const row of tiles.keys()) {
+        for(let g=row.parentElement,depth=0;g&&g!==root&&depth<6;g=g.parentElement,depth++) {
+          if(g.closest('[data-carousel-proxy="1"],div[class*="group/carousel"],[data-sc="grid"]'))break;
+          const cs=getComputedStyle(g);
+          if(!(/grid/.test(cs.display)||(/flex/.test(cs.display)&&cs.flexDirection.startsWith('row'))))continue;
+          const cell=topChild(row,g);
+          if(!cell)continue;
+          if(!groups.has(g))groups.set(g,new Map());
+          const cells=groups.get(g);
+          if(!cells.has(cell))cells.set(cell,new Set());
+          cells.get(cell).add(row);
+        }
+      }
+      const used=new Set();
+      // Groups are registered from nearest ancestors outwards; reject enclosing
+      // containers once a smaller valid song grid has been selected.
+      for(const [g,cells] of groups) {
+        if(cells.size<2||!visible(g))continue;
+        if([...cells.values()].some(set=>set.size!==1||used.has([...set][0])))continue;
+        if([...g.children].some(child=>visible(child)&&!cells.has(child)))continue;
+        const entries=[...cells].map(([cell,set])=>({cell,row:[...set][0]}));
+        if(new Set(entries.map(({row})=>tiles.get(row).id)).size<2)continue;
+        keep.get('grid').add(g);
+        for(const {cell,row} of entries) {
+          const {art,img}=tiles.get(row);
+          keep.get('cell').add(cell);
+          keep.get('tile').add(row);
+          keep.get('art').add(art);
+          keep.get('image').add(img);
+          used.add(row);
+        }
+      }
+    }
+    for(const [kind,nodes] of keep) {
+      const attr='data-suno-native-'+kind;
+      for(const el of $(`[${attr}="1"]`))if(!nodes.has(el))el.removeAttribute(attr);
+      for(const el of nodes)if(el.getAttribute(attr)!=='1')el.setAttribute(attr,'1');
+    }
+  }
+
   function cardMetadataRender() {
     const rows=cardMetadataRows();
+    layoutNativeProfileTiles(rows);
     for(const row of rows) {
       const id=cardMetadataId(row);
       if(!id)continue;
@@ -5655,4 +5812,4 @@ let raf=0, sched=()=>raf||(raf=requestAnimationFrame(()=> {
   })
 })();
 
-//# sourceURL=suno-tweaks-v101-profile-totals-about.js
+//# sourceURL=suno-tweaks-v104-profile-clip-row-grids.js
